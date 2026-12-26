@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>First Go</title>
+<meta name="description" content="A private speaking coach. Talk, and see where your thoughts get stuck, loop or wander. Everything runs on your device.">
+<meta name="theme-color" content="#ffc629">
+<meta name="referrer" content="no-referrer">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" crossorigin>
+<link rel="stylesheet" href="app.css">
+</head>
+<body data-view="talk">
+<header>
+  <a class="brand" href="#talk" aria-label="First Go, home"><svg viewBox="0 0 64 26" aria-hidden="true"><path d="M3 18C8 4 19 1 20 11s-11 9-8 0 14-9 18 2 9 1 15-1" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/><circle cx="54" cy="12" r="6" fill="#fff" stroke="var(--red)" stroke-width="4"/></svg><b>First Go</b></a>
+  <nav aria-label="Main"><a href="#talk">Talk</a><a href="#train">Train</a><a href="#progress">Progress</a><a href="#settings">Settings</a></nav>
+</header>
+<main id="main"></main>
+<div id="toast" role="status" aria-live="polite"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
