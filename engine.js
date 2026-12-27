@@ -157,7 +157,7 @@ export function tone(L, words, us, lanes) {
   for (const key of ['k', 'l']) { const ok = W.map((w, i) => [at[i], w[key]]).filter(([, y]) => y != null && y > -11), mx = mean(ok.map(o => o[0])), my = mean(ok.map(o => o[1])), sl = ok.reduce((s, [x, y]) => s + (x - mx) * (y - my), 0) / (ok.reduce((s, [x]) => s + (x - mx) ** 2, 0) || 1); W.forEach((w, i) => { if (w[key] != null) w[key] -= Math.min(0, sl) * (at[i] - mx) + (at[i] < 0.12 ? 0.8 : 0); }); }
   const kp = W.map(w => w.k).filter(x => x != null), kl = W.map(w => w.l), mp = mean(kp), sp1 = Math.max(0.9, sd(kp)), ml = mean(kl), sl = Math.max(1.6, sd(kl));
   const z = W.map((w, i) => (w.k == null ? 0 : (w.k - mp) / sp1) + (w.l - ml) / sl + Math.min(0.6, Math.max(0, (words[i].b - words[i].a) - 0.45)));
-  let last = null; words.forEach((w, i) => { w.p = W[i].p == null ? last ?? 0 : rd(W[i].p); last = w.p; w.l = rd(W[i].l); w.z = Math.round(z[i] * 10) / 10; const t = w.t.replace(/[^a-z0-9']/gi, ''); if (/\w/.test(t) && !FN.test(t) && z[i] > 2.3 && [-2, -1, 1, 2].every(d => !(z[i + d] > z[i]))) w.s = 1; });
+  let last = null; words.forEach((w, i) => { w.p = W[i].p == null ? last ?? 0 : rd(W[i].p); last = w.p; w.l = rd(W[i].l); w.z = Math.round(z[i] * 10) / 10; const t = w.t.replace(/[^a-z0-9']/gi, ''); if (/\w/.test(t) && !FN.test(t) && z[i] > 2.1 && [-2, -1, 1, 2].every(d => !(z[i + d] > z[i]))) w.s = 1; });
   const talk = (a, b) => ph.reduce((s, p) => s + Math.max(0, Math.min(b, p.b) - Math.max(a, p.a)), 0);
   const ideas = us.map((u, k) => {
     const a = words[u.i0].a, e = ph.find(p => p.a <= u.b && p.b >= u.b - 0.3)?.b ?? u.b, b = Math.max(u.a + 0.3, Math.min(e, us[k + 1]?.a ?? e)), [P, D] = frames(a, b), t = Math.max(0.4, talk(a, b));

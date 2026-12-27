@@ -99,7 +99,9 @@ function pauses(words, ph) {
     // word times wobble by a beat, so prefer the full stop right beside the silence
     if (i >= 0 && words[i].ph == null && !ENDS(words[i])) { if (i > 0 && ENDS(words[i - 1]) && a - words[i].a < 0.3) i--; else if (words[i + 1] && ENDS(words[i + 1]) && words[i + 1].a - a < 0.75) i++; }
     if (i < 0 || i === words.length - 1) continue; const w = words[i], end = ENDS(w), comma = /,$/.test(w.t);
-    const kind = end ? (d > 2.6 ? 'lost' : 'beat') : comma ? (d >= 1.1 ? 'stuck' : 'breath') : d >= 0.7 ? 'stuck' : 'breath';
+    // stopping after "So in college…" is a storyteller setting the scene, not someone losing the thread
+    let st = i; while (st > 0 && !ENDS(words[st - 1])) st--; const opening = i - st < 3 && d < 2.2;
+    const kind = end ? (d > 2.6 ? 'lost' : 'beat') : opening ? 'breath' : comma ? (d >= 1.3 ? 'stuck' : 'breath') : d >= 0.9 ? 'stuck' : 'breath';
     out.push({ i, a, b, d, kind });
   }
   return out;
@@ -113,12 +115,14 @@ export function analyse(words, us, vecs, L, V, T) {
   const heard = L.rep.filter(r => !rs.some(q => Math.abs(q.a - r.t) < 1.2)).map(r => ({ a: r.t, b: r.t + 2 * r.L, soft: true, text: '' }));
 
   // loops: an idea that lands a second time
+  // a word that runs through the whole talk is its topic, and coming back to the topic is not a repeat
+  const df = {}; cs.forEach(c => c.forEach(w => df[w] = (df[w] || 0) + 1)); const topic = w => df[w] >= Math.max(4, n * 0.25);
   const loops = [];
   for (let j = 1; j < n; j++) {
     let best = null;
     for (let i = 0; i < j; i++) {
-      if (cs[i].size < 2 || cs[j].size < 2) continue; const s = dot(ue[i], ue[j]), o = jac(cs[i], cs[j]);
-      if ((s >= 0.64 || (s >= 0.48 && o >= 0.4)) && (!best || s > best.s)) best = { i, j, s, o };
+      if (cs[i].size < 2 || cs[j].size < 2) continue; const s = dot(ue[i], ue[j]), o = jac(cs[i], cs[j]), own = [...cs[i]].filter(w => cs[j].has(w) && !topic(w)).length, fresh = [...cs[j]].filter(w => !cs[i].has(w) && !topic(w)).length, turn = /^(but|however|instead)\b/i.test(us[j].text);
+      if ((s >= 0.74 || (!turn && ((s >= 0.64 && own) || (s >= 0.6 && fresh <= 1) || (s >= 0.48 && o >= 0.4 && own > 1)))) && (!best || s > best.s)) best = { i, j, s, o };
     }
     if (best) { if (best.i === 0 && j === n - 1 && n > 5) best.callback = true; loops.push(best); us[j].again = best.callback ? null : best.i; }
   }
@@ -141,7 +145,7 @@ export function analyse(words, us, vecs, L, V, T) {
   const all = new Float32Array(ue[0]?.length || 0); ue.forEach(v => v.forEach((x, i) => all[i] += x));
   us.forEach((u, k) => { const o = all.map((x, i) => x - ue[k][i]); u.whole = n > 3 ? dot(o, ue[k]) / Math.sqrt(dot(o, o)) : 1; });
   const med = [...us.map(u => u.fit)].sort((a, b) => a - b)[n >> 1] || 0;
-  us.forEach((u, k) => { u.side = n > 5 && k > 0 && k < n - 1 && u.again == null && !us.some(x => x.again === k) && cs[k].size >= 3 && u.fit < Math.min(0.24, med * 0.62) && u.whole < 0.24 && !/Turn|Result|Point/.test(LANES.filter(l => CUES[l].test(u.text)).join()) && Math.max(...LANES.map((_, l) => score[k][l] - (CUES[LANES[l]].test(u.text) ? 0.22 : 0))) < 0.56; });
+  us.forEach((u, k) => { u.side = n > 5 && k > 0 && k < n - 1 && !/^(and |so |but )?(you|it|that|this|those|these|they|he|she|which|because)\b/i.test(u.text) && u.again == null && !us.some(x => x.again === k) && cs[k].size >= 3 && u.fit < Math.min(0.24, med * 0.62) && u.whole < 0.24 && !/Turn|Result|Point/.test(LANES.filter(l => CUES[l].test(u.text)).join()) && Math.max(...LANES.map((_, l) => score[k][l] - (CUES[LANES[l]].test(u.text) ? 0.22 : 0))) < 0.56; });
 
   const stuck = ps.filter(p => p.kind === 'stuck' || p.kind === 'lost'), beats = ps.filter(p => p.kind === 'beat' && p.d >= 0.5);
   stuck.forEach(p => { p.before = words.slice(Math.max(0, p.i - 4), p.i + 1).map(w => w.t).join(' ').replace(/[.,…]+$/, ''); p.after = words.slice(p.i + 1, p.i + 5).map(w => w.t).join(' '); });
@@ -151,8 +155,8 @@ export function analyse(words, us, vecs, L, V, T) {
 
   // story checks
   const first = us[0]?.text || '', F = first.toLowerCase(), has = LANES.map((_, l) => us.filter(u => u.lane === l && !u.side && u.again == null && (score[u.k][l] > 0.42)));
-  const throat = /^(so|okay|ok|hi|hello|hey|yeah|basically|actually|um|uh|today)\b|\b(i want to talk|i('m| am) going to (talk|tell)|let me tell|talk about)\b/i.test(first);
-  let hook = 40; if (throat) hook -= 35; if (us[0]?.n <= 14) hook += 20; if (/\d|\b(one|two|three|four|five|six|seven|eight|nine|ten|zero|hundred|thousand|lakh|crore|first|only)\b/i.test(F)) hook += 15; if (CUES.Struggle.test(first)) hook += 25; if (/\?/.test(first)) hook += 12; if (/\b(i|my|we)\b/i.test(first)) hook += 5;
+  const throat = /^(so,? )?(okay|ok|hi|hello|hey|yeah|basically|actually|um|uh|today)\b|\b(i want to talk|i('m| am) going to (talk|tell)|let me tell|talk about)\b/i.test(first);
+  let hook = 40; if (throat) hook -= 35; else if (/^so\b/i.test(first)) hook -= 8; if (us[0]?.n <= 14) hook += 20; if (/\d|\b(one|two|three|four|five|six|seven|eight|nine|ten|zero|hundred|thousand|lakh|crore|first|only)\b/i.test(F)) hook += 15; if (CUES.Struggle.test(first)) hook += 25; if (/\?/.test(first)) hook += 12; if (/\b(i|my|we)\b/i.test(first)) hook += 5;
   hook = clamp(hook);
   const concrete = us.filter(u => CONCRETE.test(u.text) || /\s[A-Z][a-z]{2,}/.test(u.text.replace(/[.?!] [A-Z]/g, ' ')));
   const spec = n ? concrete.length / n : 0;
@@ -184,7 +188,7 @@ function fixes(R) {
     f.push({ id: 'stuck', w: 14 + tot / min * 7, at: s.a - 1.5, t: 'Know the end of the sentence before you start it', why: `You stopped mid-sentence ${times(R.stuck.length)}. The longest gap was ${s.d.toFixed(1)} seconds, right after ${q(s.before)}.`, ev: s.before + ' … ' + s.after, next: 'Pause at full stops, not in the middle. Before each sentence, take one breath and pick its last word. Then speak towards that word.' });
   }
   if (R.side.length) f.push({ id: 'side', w: 16 + R.side.length / min * 10, at: us[R.side[0]].a, t: 'Leave the side road out', why: `${q(short(us[R.side[0]].text))} does not connect to the lines around it, so the listener has to find the road again.`, ev: us[R.side[0]].text, next: 'Before you add a detail, ask: does the ending need this? If not, drop it.' });
-  const bad = R.rs.length + R.heard.length;
+  const bad = R.rs.length + (R.heard.length >> 1);
   if (bad >= 2) f.push({ id: 'restarts', w: 8 + bad / min * 5, at: (R.rs[0] || R.heard[0]).a, t: 'Finish the sentence you started', why: `You restarted ${bad} times${R.rs[0] ? `, for example ${q(R.rs[0].text + ', ' + R.rs[0].text)}` : ''}. Your mouth is starting before the thought is ready.`, ev: '', next: 'Start each sentence half a second later than feels natural. If it comes out wrong, keep going to the full stop anyway.' });
   const fr = R.fl.length / Math.max(R.wc, 1) * 100;
   if (fr > 2.5) { const m = {}; R.fl.forEach(x => m[x.k] = (m[x.k] || 0) + 1); const top = Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 2); f.push({ id: 'fillers', w: 6 + fr * 3, at: R.fl[0].a, t: 'Swap the filler for silence', why: `${R.fl.length} fillers in ${R.wc} words. Your usual one is ${top.map(x => q(x[0]) + ' (' + x[1] + ')').join(' and ')}.`, ev: '', next: 'When you feel one coming, breathe in through your nose. You cannot say “like” while breathing in.' }); }
@@ -196,7 +200,7 @@ function fixes(R) {
     if (!R.has[4].length) f.push({ id: 'point', w: 19, at: us[us.length - 1].a, t: 'Tell them why it matters', why: 'The story ends without a takeaway, so the listener has to guess the point.', ev: us[us.length - 1].text, next: 'End with one line that starts “That is when I understood…”. Say it, then stop recording.' });
     if (R.spec < 0.25) f.push({ id: 'concrete', w: 15, at: 0, t: 'Make me see it', why: `${R.concrete.length ? 'Only ' + R.concrete.length : 'None'} of your ${us.length} ideas had a name, number, time or spoken line in them.`, ev: '', next: 'Pick one moment and give it a place, a number and something a person actually said.' });
   }
-  if (V.wpm > 180) f.push({ id: 'fast', w: 12 + (V.wpm - 180) / 3, at: V.rush[0]?.a || 0, t: 'Slow the important line down', why: `You averaged ${Math.round(V.wpm)} words a minute. Most easy-to-follow talkers sit around 130 to 170.`, ev: '', next: 'Say your main line at half speed. Keep the rest as it is.' });
+  if (V.wpm > 180) f.push({ id: 'fast', w: 7 + (V.wpm - 180) / 3, at: V.rush[0]?.a || 0, t: 'Slow the important line down', why: `You averaged ${Math.round(V.wpm)} words a minute. Most easy-to-follow talkers sit around 130 to 170.`, ev: '', next: 'Say your main line at half speed. Keep the rest as it is.' });
   if (V.wpm < 105 && R.wc > 30) f.push({ id: 'slow', w: 9, at: 0, t: 'Pick up the pace', why: `You averaged ${Math.round(V.wpm)} words a minute, which can feel heavy.`, ev: '', next: 'Speed up through the setup and save the slow delivery for the turn.' });
   if (V.melody < 2.1) f.push({ id: 'flat', w: 13, at: 0, t: 'Let your voice move', why: `Your pitch stayed within a narrow band (${V.melody.toFixed(1)} semitones). It sounds flat even when the words are good.`, ev: '', next: 'Lift your pitch on the surprising word and drop it at the full stop.' });
   if (V.ends < -8) f.push({ id: 'ends', w: 11, at: 0, t: 'Hold the last word', why: `Your voice falls ${Math.abs(V.ends).toFixed(0)} dB at the end of lines, so the most important word gets lost.`, ev: '', next: 'Aim each sentence at someone across the room until the last word is out.' });
