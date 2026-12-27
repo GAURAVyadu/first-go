@@ -21,7 +21,7 @@ const wrap = (t, n, max) => { const o = ['']; for (const w of t.split(/\s+/)) { 
 /* ---------- mind map: the core idea in the middle, everything else hanging off it ---------- */
 // branches: [{ name, items: [{ t, k, x (times said), side, tip }] }]
 export function mindSvg(core, branches, W) {
-  const two = W >= 760, CW = two ? 26 : Math.max(18, Math.floor((W - 96) / 8.6)), IH = 22, half = [[], []];
+  const two = W >= 1080, CW = two ? 26 : Math.max(18, Math.floor((W - 96) / 8.6)), IH = 22, half = [[], []];
   branches.forEach((b, i) => half[two ? (i < Math.ceil(branches.length / 2) ? 1 : 0) : 1].push(b));
   if (two) half[0].reverse();
   const size = b => (b.items.length ? b.items.map(x => (x.L = wrap(x.t, CW, 2)).length * 18 + IH).reduce((s, x) => s + x, 0) : 30) + (two ? 14 : 44);
