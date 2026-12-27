@@ -1,5 +1,5 @@
 // Keeps First Go working offline, and turns on multi-core speech recognition (needs isolation headers).
-const V = 'firstgo-1', SHELL = ['./', 'index.html', 'app.css', 'app.js', 'data.js', 'engine.js', 'flow.js', 'worker.js', 'manifest.webmanifest', 'icon.svg'];
+const V = 'firstgo-2', SHELL = ['./', 'index.html', 'app.css', 'app.js', 'data.js', 'engine.js', 'flow.js', 'story.js', 'hear.js', 'maps.js', 'script.js', 'worker.js', 'manifest.webmanifest', 'icon.svg'];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(n => n.startsWith('firstgo-') && n !== V && n !== 'firstgo-lib').map(n => caches.delete(n)))).then(() => clients.claim())));
 const iso = r => { if (!r || r.status === 0 || r.redirected) return r; const h = new Headers(r.headers); h.set('Cross-Origin-Embedder-Policy', 'credentialless'); h.set('Cross-Origin-Opener-Policy', 'same-origin'); h.set('Cross-Origin-Resource-Policy', 'cross-origin'); return new Response(r.body, { status: r.status, statusText: r.statusText, headers: h }); };
