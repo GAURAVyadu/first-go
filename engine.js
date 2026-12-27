@@ -143,3 +143,29 @@ export function voice(L, words) {
     melody: sd(st), level: sd(lev), ends: mean(ends), smooth: pct(hnr, 0.5), line, rush
   };
 }
+
+// Tone: pitch, loudness and speed for every word, every idea and every part of the story.
+const FN = /^(i|a|an|the|and|but|so|or|to|of|in|on|at|for|from|with|by|as|is|am|are|was|were|be|been|it|its|he|she|we|they|you|my|your|his|her|our|their|me|him|us|them|that|this|then|than|had|has|have|do|did|if|there|what|when|who|just|very)$/i;
+export function tone(L, words, us, lanes) {
+  const { db, f0, med, ph } = L, st = i => 12 * Math.log2(f0[i] / med), clip = (t, n) => Math.max(0, Math.min(n, Math.round(t * FPS)));
+  const sp = []; for (const p of ph) for (let i = clip(p.a, db.length); i < clip(p.b, db.length); i++) sp.push(db[i]);
+  const ref = pct(sp, 0.6), rd = x => Math.round(x * 10) / 10;
+  const frames = (a, b) => { const P = [], D = []; for (let i = clip(a, f0.length); i < clip(b, f0.length); i++) { if (f0[i]) P.push(st(i)); if (db[i] > ref - 25) D.push(db[i]); } return [P, D]; };
+  const W = words.map(w => { const [P, D] = frames(w.a, Math.max(w.b, w.a + 0.12)); return { p: P.length > 2 ? pct(P, 0.5) : null, k: P.length > 2 ? pct(P, 0.9) : null, l: D.length ? pct(D, 0.85) - ref : -12 }; });
+  // voices drift down through a line, so judge each word against that drift, not the raw pitch
+  const at = words.map(w => { const p = ph.filter(p => p.a <= w.a + 0.15).pop(); return Math.min(4, Math.max(0, w.a - (p?.a ?? w.a))); });
+  for (const key of ['k', 'l']) { const ok = W.map((w, i) => [at[i], w[key]]).filter(([, y]) => y != null && y > -11), mx = mean(ok.map(o => o[0])), my = mean(ok.map(o => o[1])), sl = ok.reduce((s, [x, y]) => s + (x - mx) * (y - my), 0) / (ok.reduce((s, [x]) => s + (x - mx) ** 2, 0) || 1); W.forEach((w, i) => { if (w[key] != null) w[key] -= Math.min(0, sl) * (at[i] - mx) + (at[i] < 0.12 ? 0.8 : 0); }); }
+  const kp = W.map(w => w.k).filter(x => x != null), kl = W.map(w => w.l), mp = mean(kp), sp1 = Math.max(0.9, sd(kp)), ml = mean(kl), sl = Math.max(1.6, sd(kl));
+  const z = W.map((w, i) => (w.k == null ? 0 : (w.k - mp) / sp1) + (w.l - ml) / sl + Math.min(0.6, Math.max(0, (words[i].b - words[i].a) - 0.45)));
+  let last = null; words.forEach((w, i) => { w.p = W[i].p == null ? last ?? 0 : rd(W[i].p); last = w.p; w.l = rd(W[i].l); w.z = Math.round(z[i] * 10) / 10; const t = w.t.replace(/[^a-z0-9']/gi, ''); if (/\w/.test(t) && !FN.test(t) && z[i] > 2.3 && [-2, -1, 1, 2].every(d => !(z[i + d] > z[i]))) w.s = 1; });
+  const talk = (a, b) => ph.reduce((s, p) => s + Math.max(0, Math.min(b, p.b) - Math.max(a, p.a)), 0);
+  const ideas = us.map((u, k) => {
+    const a = words[u.i0].a, e = ph.find(p => p.a <= u.b && p.b >= u.b - 0.3)?.b ?? u.b, b = Math.max(u.a + 0.3, Math.min(e, us[k + 1]?.a ?? e)), [P, D] = frames(a, b), t = Math.max(0.4, talk(a, b));
+    const E = []; for (let i = clip(b, f0.length) - 1; i > clip(Math.max(a, b - 0.9), f0.length) && E.length < 36; i--) if (f0[i]) E.unshift(st(i));
+    const c = E.length >> 1, d = E.length > 11 ? mean(E.slice(-Math.min(8, c))) - mean(E.slice(0, c)) : 0, prev = ph.filter(p => p.b <= a + 0.15).pop();
+    return { pace: Math.round(u.n / t * 60), hi: rd(mean(P)), mv: rd(sd(P)), lo: rd(D.length ? mean(D) - ref : 0), end: d > 1.6 ? 'up' : d < -0.8 ? 'down' : 'level', pre: k && prev ? rd(Math.max(0, a - prev.b)) : 0 };
+  });
+  const parts = lanes.map((n, l) => { const g = us.map((u, k) => [u, ideas[k]]).filter(([u]) => u.lane === l && !u.side), N = g.reduce((s, [u]) => s + u.n, 0), av = f => g.reduce((s, [u, t]) => s + f(t) * u.n, 0) / N; return N >= 4 ? { l, n: N, pace: Math.round(av(t => t.pace)), hi: rd(av(t => t.hi)), lo: rd(av(t => t.lo)), mv: rd(av(t => t.mv)) } : null; }).filter(Boolean);
+  const range = f => parts.length > 1 ? Math.max(...parts.map(f)) - Math.min(...parts.map(f)) : 0, min = Math.max(talk(0, L.dur) / 60, 0.2), stm = us.map((u, k) => [u, ideas[k]]).filter(([u]) => !/\?$/.test(u.text));
+  return { ideas, parts, contrast: rd((range(p => p.hi) / 2.5 + range(p => p.lo) / 4 + range(p => p.pace) / 45) / 3 * 10) / 10, punch: rd(words.filter(w => w.s).length / min), up: stm.length ? stm.filter(([, t]) => t.end === 'up').length / stm.length : 0, breath: rd(mean(ph.map(p => p.b - p.a))), pace: Math.round(words.length / min) };
+}

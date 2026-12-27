@@ -1,4 +1,5 @@
 // First Go: thought-flow engine. Turns timed words + sentence meanings into a map of the talk.
+import { logic, storyScore, storyFixes } from './story.js';
 export const LANES = ['Setup', 'Struggle', 'Turn', 'Result', 'Point'];
 
 // What each part of a story tends to sound like. Compared by meaning, not by keyword.
@@ -16,6 +17,7 @@ const CUES = {
   Result: /\b(sold out|by (monday|tuesday|wednesday|thursday|friday|saturday|sunday|next|the end)|finally|in the end|after that|within|doubled|tripled|grew|worked|won|got the|became|today we|now (we|i))\b/i,
   Point: /\b(i (understood|realis|realiz|learn)\w*|lesson|the point|that'?s why|that is (when|why)|which means|remember|so if you|you (should|need to|have to|must)|people (buy|want|don'?t|remember|follow)|matters|(tells?|shows?|teach|teaches|gives?) you|the truth is|what i'?m saying)\b/i
 };
+export const CONCRETE = /\d|\b((first|last|that|one) (day|night|week|month|year)|sat|stood|walked|poured|held|leaned|two|three|four|five|six|seven|eight|nine|ten|hundred|thousand|lakh|crore|monday|tuesday|wednesday|thursday|friday|saturday|sunday|morning|night|evening|january|february|march|april|june|july|august|september|october|november|december|said|told|asked|shouted|whispered|mother|father|brother|sister|grandmother|friend|rain|smell|hands?|street|kitchen|train|phone|door)\b/i;
 const STOP = new Set("a an the and or but so because if then than that this these those is am are was were be been being i you he she it we they me him her us them my your his its our their to of in on at for from with by as about into over after before out up down off not no do does did done have has had having will would can could should may might just very really also too there here what which who whom when where why how all any some more most much many lot one thing things get got go going went come came say said like know mean basically actually okay ok yeah yes well um uh hmm er erm".split(' '));
 const norm = w => w.toLowerCase().replace(/[’]/g, "'").replace(/[^a-z0-9']/g, '');
 const stem = w => w.replace(/'s$/, '').replace(/(ing|ers|er|ed|es|s)$/, m => w.length - m.length > 2 ? '' : m).replace(/(.)\1$/, '$1');
@@ -33,6 +35,8 @@ export function toWords(chunks) {
     if (p && (!/^\s/.test(t) || /^[\s.…,?!-]+$/.test(t))) { p.t += t.trim(); if (/[a-z0-9]/i.test(t)) p.b = Math.max(p.b, b); continue; }
     out.push({ t: t.trim(), a, b });
   }
+  // "that is when I. Realised" is one sentence with a hole in it, not two
+  out.forEach((w, i) => { const n = out[i + 1]; if (n && /[a-z]\.$/i.test(w.t) && !/\.\.\.$/.test(w.t) && OPEN.test(norm(w.t))) { w.t = w.t.slice(0, -1); if (!/^(I\b|I')/.test(n.t)) n.t = n.t[0].toLowerCase() + n.t.slice(1); } });
   // a decoder that loops on one word is a glitch, not speech
   return out.filter((w, i) => !(i > 5 && [1, 2, 3, 4, 5].every(k => norm(out[i - k].t) === norm(w.t))));
 }
@@ -46,6 +50,8 @@ export function units(words) {
   words.forEach((w, i) => {
     cur.push(i); const n = words[i + 1], gap = n ? n.a - w.b : 9;
     if (ENDS(w)) flush();
+    else if (n && cur.length >= 5 && /^and$/i.test(norm(n.t)) && /^then$/i.test(norm(words[i + 2]?.t || '')) && (gap > 0.2 || /,$/.test(w.t))) flush();
+    else if (n && cur.length >= 8 && /,$/.test(w.t) && /^but$/i.test(norm(n.t))) flush();
     else if (cur.length >= 14 && n && /^(and|but|so|because|then)$/i.test(norm(n.t)) && (gap > 0.25 || /,$/.test(w.t) || cur.length > 24)) flush();
   });
   flush();
@@ -91,7 +97,7 @@ function pauses(words, ph) {
     const a = ph[k].b, b = ph[k + 1].a, d = b - a; if (d < 0.35) continue; const m = a + Math.min(0.4, d / 2);
     let i = -1; for (let j = 0; j < words.length; j++) if (words[j].a < m) i = j; else break;
     // word times wobble by a beat, so prefer the full stop right beside the silence
-    if (i >= 0 && !ENDS(words[i])) { if (i > 0 && ENDS(words[i - 1]) && a - words[i].a < 0.3) i--; else if (words[i + 1] && ENDS(words[i + 1]) && words[i + 1].a - a < 0.75) i++; }
+    if (i >= 0 && words[i].ph == null && !ENDS(words[i])) { if (i > 0 && ENDS(words[i - 1]) && a - words[i].a < 0.3) i--; else if (words[i + 1] && ENDS(words[i + 1]) && words[i + 1].a - a < 0.75) i++; }
     if (i < 0 || i === words.length - 1) continue; const w = words[i], end = ENDS(w), comma = /,$/.test(w.t);
     const kind = end ? (d > 2.6 ? 'lost' : 'beat') : comma ? (d >= 1.1 ? 'stuck' : 'breath') : d >= 0.7 ? 'stuck' : 'breath';
     out.push({ i, a, b, d, kind });
@@ -99,7 +105,7 @@ function pauses(words, ph) {
   return out;
 }
 
-export function analyse(words, us, vecs, L, V) {
+export function analyse(words, us, vecs, L, V, T) {
   const n = us.length, ue = vecs.slice(0, n), pe = vecs.slice(n), dur = us.length ? us[n - 1].b - us[0].a : 1;
   words.forEach(w => delete w.cut);
   const rs = restarts(words), fl = fillers(words), ps = pauses(words, L.ph), cs = us.map(u => content(bare(u.text)));
@@ -148,20 +154,20 @@ export function analyse(words, us, vecs, L, V) {
   const throat = /^(so|okay|ok|hi|hello|hey|yeah|basically|actually|um|uh|today)\b|\b(i want to talk|i('m| am) going to (talk|tell)|let me tell|talk about)\b/i.test(first);
   let hook = 40; if (throat) hook -= 35; if (us[0]?.n <= 14) hook += 20; if (/\d|\b(one|two|three|four|five|six|seven|eight|nine|ten|zero|hundred|thousand|lakh|crore|first|only)\b/i.test(F)) hook += 15; if (CUES.Struggle.test(first)) hook += 25; if (/\?/.test(first)) hook += 12; if (/\b(i|my|we)\b/i.test(first)) hook += 5;
   hook = clamp(hook);
-  const concrete = us.filter(u => /\d|\b(two|three|four|five|six|seven|eight|nine|ten|hundred|thousand|lakh|crore|monday|tuesday|wednesday|thursday|friday|saturday|sunday|morning|night|evening|january|february|march|april|june|july|august|september|october|november|december|said|told|asked|shouted|whispered|mother|father|brother|sister|grandmother|friend|rain|smell|hands?|street|kitchen|train|phone|door)\b/i.test(u.text) || /\s[A-Z][a-z]{2,}/.test(u.text.replace(/[.?!] [A-Z]/g, ' ')));
+  const concrete = us.filter(u => CONCRETE.test(u.text) || /\s[A-Z][a-z]{2,}/.test(u.text.replace(/[.?!] [A-Z]/g, ' ')));
   const spec = n ? concrete.length / n : 0;
 
   const per = x => x / min;
   // penalties are per minute, and fade out so a rough take still shows progress on the next one
   const cost = { loops: per(real.length) * 9, stuck: per(stuck.reduce((s, p) => s + Math.min(2, p.d / 1.2), 0)) * 7, restarts: per(rs.length + heard.length * 0.5) * 4, side: per(side.length) * 8, fillers: Math.max(0, fl.length / Math.max(wc, 1) * 100 - 1) * 4 };
   const flow = 100 * Math.exp(-Object.values(cost).reduce((a, b) => a + b, 0) / 90);
-  const story = clamp(has.filter(h => h.length).length * 12 + hook * 0.2 + Math.min(1, spec / 0.4) * 20);
   const band = (x, a, b, w) => x < a ? clamp(1 - (a - x) / w, 0, 1) : x > b ? clamp(1 - (x - b) / w, 0, 1) : 1;
   const vs = { pace: band(V.wpm, 130, 170, 60), melody: band(V.melody, 2.6, 6, 1.8), level: band(V.level, 1.6, 6, 1.6), ends: band(V.ends, -5, 3, 6), smooth: band(V.smooth, 6.5, 40, 5), beats: band(per(beats.length), 3, 14, 3) };
   const voice = Object.values(vs).reduce((a, b) => a + b, 0) / 6 * 100;
 
-  const R = { dur: L.dur, wc, kept, us, words, loops, stuck, beats, rs, heard, fl, side: side.map(u => u.k), has: has.map(h => h.map(u => u.k)), hook, throat, spec, concrete: concrete.map(u => u.k), ph: L.ph, V, vs, scores: { flow: round(flow), story: round(story), voice: round(voice) } };
-  R.fixes = fixes(R); return R;
+  const R = { dur: L.dur, wc, kept, us, words, loops, stuck, beats, rs, heard, fl, side: side.map(u => u.k), has: has.map(h => h.map(u => u.k)), hook, throat, spec, concrete: concrete.map(u => u.k), ph: L.ph, V, vs, scores: { flow: round(flow), story: 0, voice: round(voice) } };
+  if (T) R.tone = T;
+  R.logic = logic(R, ue); R.scores.story = storyScore(R); R.fixes = [...storyFixes(R), ...fixes(R)].sort((a, b) => b.w - a.w); return R;
 }
 
 const q = s => '“' + s.replace(/[,.]$/, '') + '”', short = (s, n = 12) => { const w = s.split(' '); return w.length > n ? w.slice(0, n).join(' ') + '…' : s; };
@@ -206,4 +212,11 @@ export function readBack(script, words) {
   const out = A.map(t => ({ t, ok: false, heard: '' })); let i = n, j = m;
   while (i > 0) { if (j > 0 && D[i][j] === D[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)) { out[i - 1].ok = a[i - 1] === b[j - 1]; out[i - 1].heard = words[j - 1].t; out[i - 1].at = words[j - 1].a; i--; j--; } else if (j > 0 && D[i][j] === D[i][j - 1] + 1) j--; else i--; }
   return out;
+}
+
+// Spoken notes, tidied: fillers and restarts out, sentences kept.
+export function tidy(words) {
+  words.forEach(w => delete w.cut); restarts(words); fillers(words); let o = '', cap = true;
+  words.forEach(w => { if (w.cut) { o = o.replace(/, $/, ' '); return; } let t = w.t.replace(/(\.\.\.|…)$/, ''); if (!t) return; if (cap) t = t[0].toUpperCase() + t.slice(1); o += t + ' '; cap = /[.?!]$/.test(t); });
+  return o.trim();
 }
